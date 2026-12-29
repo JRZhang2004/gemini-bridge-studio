@@ -35,6 +35,10 @@ INPUT_NAMES = {"为 Gemini 输入提示", "Enter a prompt for Gemini", "Ask Gemi
 SEND_NAMES = {"发送", "发送消息", "提交", "Send", "Send message", "Submit"}
 STOP_NAMES = {"停止回答", "停止生成", "停止", "Stop response", "Stop generating", "Stop"}
 COPY_NAMES = {"复制", "复制回答", "Copy", "Copy response"}
+NEW_CHAT_NAMES = {"发起新对话", "New chat"}
+TASK_MODE_NAMES = {"任务", "Task", "Tasks"}
+FOLDER_CHIP_NAMES = {"文件夹", "Folder", "Folders"}
+ADD_FOLDER_NAMES = {"添加新文件夹", "Add new folder", "Add folder", "Select folder"}
 
 _AUTO_MOD: Any = None
 _AUTO_TRIED = False
@@ -474,6 +478,246 @@ class GeminiUIAClient:
             "error": str(read_res.get("error") or ""),
         }
 
+    def _click_control(self, auto: Any, ctrl: Any, invoke_first: bool = True) -> bool:
+        r = _rect_tuple(ctrl)
+        if not _is_visible(r, 6):
+            return False
+        if invoke_first:
+            try:
+                inv = ctrl.GetInvokePattern()
+                if inv is not None:
+                    inv.Invoke()
+            except Exception:
+                pass
+        try:
+            auto.Click((r[0] + r[2]) // 2, (r[1] + r[3]) // 2)
+            return True
+        except Exception:
+            return False
+
+    def _find_first_button(
+        self,
+        auto: Any,
+        win: Any,
+        *,
+        names: set[str] | None = None,
+        cls_substr: str = "",
+        control_types: tuple[str, ...] = ("ButtonControl", "HyperlinkControl", "ListItemControl"),
+    ) -> Any | None:
+        for ctrl, _ in auto.WalkControl(win, maxDepth=36):
+            try:
+                if ctrl.ControlTypeName not in control_types:
+                    continue
+                r = _rect_tuple(ctrl)
+                if not _is_visible(r, 8):
+                    continue
+                nm = str(ctrl.Name or "").strip()
+                cls = str(ctrl.ClassName or "")
+                if cls_substr and cls_substr in cls:
+                    return ctrl
+                if names and nm in names:
+                    return ctrl
+            except Exception:
+                continue
+        return None
+
+    def _select_folder_in_win_dialog(self, auto: Any, folder_path: str, timeout_s: float = 8.0) -> bool:
+        """Drive the standard Windows #32770 'Select Folder' dialog when adding a new folder."""
+        deadline = time.time() + timeout_s
+        dlg = None
+        while time.time() < deadline:
+            for child in auto.GetRootControl().GetChildren():
+                try:
+                    cls = str(child.ClassName or "")
+                    nm = str(child.Name or "")
+                    if cls == "#32770" or any(k in nm for k in ("选择文件夹", "Select Folder", "Open")):
+                        if _is_visible(_rect_tuple(child), 100):
+                            dlg = child
+                            break
+                except Exception:
+                    continue
+            if dlg is not None:
+                break
+            time.sleep(0.25)
+        if dlg is None:
+            return False
+
+        # Find the folder-name EditControl inside #32770
+        target_edit = None
+        confirm_btn = None
+        for ctrl, _ in auto.WalkControl(dlg, maxDepth=12):
+            try:
+                ct = ctrl.ControlTypeName
+                nm = str(ctrl.Name or "").strip()
+                r = _rect_tuple(ctrl)
+                if not _is_visible(r, 8):
+                    continue
+                if ct == "EditControl" and any(k in nm for k in ("文件夹", "Folder", "文件名", "File name")):
+                    target_edit = ctrl
+                elif ct == "ButtonControl" and any(k in nm for k in ("选择文件夹", "Select Folder", "确定", "打开", "Open")):
+                    confirm_btn = ctrl
+            except Exception:
+                continue
+
+        if target_edit is None:
+            return False
+
+        prev_clip = _get_clipboard()
+        try:
+            self._click_control(auto, target_edit, invoke_first=False)
+            time.sleep(0.15)
+            auto.SendKeys("{Ctrl}a{Back}")
+            time.sleep(0.1)
+            _set_clipboard(folder_path)
+            time.sleep(0.08)
+            auto.SendKeys("{Ctrl}v")
+            time.sleep(0.2)
+            auto.SendKeys("{Enter}")
+            time.sleep(0.4)
+            if confirm_btn is not None:
+                self._click_control(auto, confirm_btn, invoke_first=True)
+                time.sleep(0.4)
+            return True
+        finally:
+            _set_clipboard(prev_clip)
+
+    def _prepare_workspace_sync(
+        self,
+        auto: Any,
+        folder_path: str = "",
+        new_chat: bool = True,
+        inject_protocol: bool = False,
+        protocol_prompt: str = "",
+    ) -> dict[str, Any]:
+        """
+        One-click automation for Desktop Gemini:
+          1. Open / focus Gemini.exe
+          2. Optionally start a New Chat
+          3. Switch to Task Mode (任务) so folder-chip becomes available
+          4. Mount target local folder (matches recent folder-menu-item first, else adds via #32770 dialog)
+          5. Optionally inject Bridge Studio protocol prompt
+        """
+        t0 = time.time()
+        steps: list[str] = []
+        if auto is None:
+            return {"ok": False, "error": "uiautomation not installed", "steps": steps}
+
+        self._open_or_focus_sync(auto)
+        win = self._find_gemini_window(auto)
+        if win is None:
+            return {"ok": False, "error": "Desktop Gemini window not found", "steps": steps}
+        self._bring_to_front(win)
+        steps.append("focused_gemini")
+
+        if new_chat:
+            nc_btn = self._find_first_button(
+                auto, win, names=NEW_CHAT_NAMES, control_types=("HyperlinkControl", "ButtonControl")
+            )
+            if nc_btn is not None and self._click_control(auto, nc_btn, invoke_first=False):
+                time.sleep(1.1)
+                steps.append("new_chat")
+
+        # Ensure Task Mode is active (indicated by folder-chip button presence)
+        folder_btn = self._find_first_button(
+            auto, win, names=FOLDER_CHIP_NAMES, cls_substr="folder-chip", control_types=("ButtonControl",)
+        )
+        if folder_btn is None:
+            task_btn = self._find_first_button(
+                auto, win, names=TASK_MODE_NAMES, control_types=("ButtonControl",)
+            )
+            if task_btn is not None:
+                self._click_control(auto, task_btn, invoke_first=True)
+                time.sleep(1.1)
+                steps.append("switched_task_mode")
+                folder_btn = self._find_first_button(
+                    auto, win, names=FOLDER_CHIP_NAMES, cls_substr="folder-chip", control_types=("ButtonControl",)
+                )
+        else:
+            steps.append("already_task_mode")
+
+        # Mount folder if requested
+        target_clean = os.path.normpath(folder_path).strip() if folder_path else ""
+        target_name = os.path.basename(target_clean).lower() if target_clean else ""
+        mounted_ok = False
+
+        if target_clean:
+            cur_st = self._inspect_window_sync(auto)
+            cur_folders = [str(f).lower() for f in (cur_st.get("connected_folders") or [])]
+            if any(target_name in f for f in cur_folders):
+                mounted_ok = True
+                steps.append(f"already_mounted:{target_name}")
+            elif folder_btn is not None:
+                self._click_control(auto, folder_btn, invoke_first=False)
+                time.sleep(0.9)
+                steps.append("opened_folder_menu")
+
+                # Fast path: pick from recent folder-menu-item list
+                recent_match = None
+                for ctrl, _ in auto.WalkControl(win, maxDepth=36):
+                    try:
+                        if ctrl.ControlTypeName != "ListItemControl":
+                            continue
+                        cls = str(ctrl.ClassName or "")
+                        nm = str(ctrl.Name or "").strip()
+                        if "folder-menu-item" not in cls or not _is_visible(_rect_tuple(ctrl), 8):
+                            continue
+                        nm_low = nm.lower()
+                        if target_name and (nm_low.startswith(target_name + " ") or nm_low == target_name or f"\\{target_name}" in nm_low):
+                            recent_match = ctrl
+                            break
+                    except Exception:
+                        continue
+
+                if recent_match is not None:
+                    self._click_control(auto, recent_match, invoke_first=False)
+                    time.sleep(0.8)
+                    steps.append(f"selected_recent_folder:{target_name}")
+                    mounted_ok = True
+                else:
+                    # Fallback path: click "添加新文件夹" and drive Win32 #32770 folder dialog
+                    add_btn = self._find_first_button(
+                        auto, win, names=ADD_FOLDER_NAMES, cls_substr="add-folder-item", control_types=("ButtonControl",)
+                    )
+                    if add_btn is not None:
+                        self._click_control(auto, add_btn, invoke_first=False)
+                        time.sleep(0.8)
+                        if self._select_folder_in_win_dialog(auto, target_clean):
+                            time.sleep(0.8)
+                            steps.append(f"added_folder_dialog:{target_name}")
+                            mounted_ok = True
+                        else:
+                            steps.append("folder_dialog_failed")
+                    else:
+                        steps.append("add_folder_button_not_found")
+                # Dismiss menu if still open
+                auto.SendKeys("{Esc}")
+                time.sleep(0.25)
+            else:
+                steps.append("folder_chip_not_found")
+
+        # Optional protocol injection
+        proto_res: dict[str, Any] | None = None
+        if inject_protocol and protocol_prompt.strip():
+            proto_res = self._send_prompt_sync(auto, protocol_prompt.strip(), wait=False, timeout_s=35.0)
+            steps.append("injected_protocol" if proto_res.get("ok") else "inject_protocol_failed")
+
+        final_status = self._inspect_window_sync(auto)
+        final_folders = final_status.get("connected_folders") or []
+        if target_name and any(target_name in str(f).lower() for f in final_folders):
+            mounted_ok = True
+
+        ok = (not target_clean or mounted_ok) and (not inject_protocol or bool((proto_res or {}).get("ok")))
+        return {
+            "ok": ok,
+            "elapsed_s": round(time.time() - t0, 2),
+            "steps": steps,
+            "mounted_folder": target_clean,
+            "mounted_ok": mounted_ok,
+            "status": final_status,
+            "protocol_result": proto_res,
+            "error": "" if ok else f"Workspace preparation incomplete: steps={steps}",
+        }
+
     # ------------------------------------------------------------------
     # Public Async API
     # ------------------------------------------------------------------
@@ -558,5 +802,33 @@ class GeminiUIAClient:
             self._busy_locked = True
             try:
                 return await loop.run_in_executor(self._executor, self._run_sta, self._read_latest_sync)
+            finally:
+                self._busy_locked = False
+
+    async def prepare_workspace(
+        self,
+        folder_path: str = "",
+        new_chat: bool = True,
+        inject_protocol: bool = False,
+        protocol_prompt: str = "",
+    ) -> dict[str, Any]:
+        loop = asyncio.get_running_loop()
+        self.invalidate_status_cache()
+        async with self._get_async_lock():
+            self._busy_locked = True
+            try:
+                res = await loop.run_in_executor(
+                    self._executor,
+                    self._run_sta,
+                    self._prepare_workspace_sync,
+                    folder_path,
+                    new_chat,
+                    inject_protocol,
+                    protocol_prompt,
+                )
+                if isinstance(res.get("status"), dict):
+                    self._status_cache = dict(res["status"])
+                    self._status_cache_ts = time.monotonic()
+                return res
             finally:
                 self._busy_locked = False

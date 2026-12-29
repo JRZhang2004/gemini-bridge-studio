@@ -325,6 +325,41 @@ async def handle_gemini_init_protocol(request: web.Request) -> web.Response:
     return web.json_response({"ok": bool(res.get("ok")), "record": hist, "result": res})
 
 
+async def handle_gemini_prepare_workspace(request: web.Request) -> web.Response:
+    root_dir = request.app[APP_KEY_ROOT]
+    uia = request.app[APP_KEY_UIA]
+    engine = request.app[APP_KEY_ENGINE]
+
+    body: dict[str, Any] = {}
+    try:
+        if request.can_read_body:
+            raw_body = await request.json()
+            if isinstance(raw_body, dict):
+                body = raw_body
+    except Exception:
+        body = {}
+
+    folder = str(body.get("folder") or root_dir.parent).strip()
+    new_chat = bool(body.get("new_chat", True))
+    inject_protocol = bool(body.get("inject_protocol", False))
+    protocol_prompt = _render_protocol_prompt(root_dir) if inject_protocol else ""
+
+    res = await uia.prepare_workspace(
+        folder_path=folder,
+        new_chat=new_chat,
+        inject_protocol=inject_protocol,
+        protocol_prompt=protocol_prompt,
+    )
+    await engine.emit_log(
+        "uia",
+        f"Prepare workspace (folder={folder}, new_chat={new_chat}, proto={inject_protocol}): ok={res.get('ok')} steps={res.get('steps')}",
+        level="INFO" if res.get("ok") else "WARN",
+    )
+    if isinstance(res.get("status"), dict):
+        await engine.broadcast("gemini", {"event": "prepare_workspace", "status": res["status"], "result": res})
+    return web.json_response(res, status=200 if res.get("ok") else 500)
+
+
 async def handle_open_folder(request: web.Request) -> web.Response:
     root_dir = request.app[APP_KEY_ROOT]
     body: dict[str, Any] = {}
@@ -534,6 +569,7 @@ def create_app(
     app.router.add_get("/api/gemini/history", handle_gemini_history)
     app.router.add_get("/api/protocol", handle_get_protocol)
     app.router.add_post("/api/gemini/init-protocol", handle_gemini_init_protocol)
+    app.router.add_post("/api/gemini/prepare-workspace", handle_gemini_prepare_workspace)
     app.router.add_post("/api/system/open-folder", handle_open_folder)
     app.router.add_get("/api/agy/status", handle_agy_status)
     app.router.add_post("/api/agy/install", handle_agy_install)

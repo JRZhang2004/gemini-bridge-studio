@@ -77,6 +77,26 @@ class MockUIAClient:
     async def read_latest(self) -> dict[str, Any]:
         return {"ok": True, "reply": self.latest_reply, "error": ""}
 
+    async def prepare_workspace(
+        self,
+        folder_path: str = "",
+        new_chat: bool = True,
+        inject_protocol: bool = False,
+        protocol_prompt: str = "",
+    ) -> dict[str, Any]:
+        if inject_protocol and protocol_prompt:
+            self.sent_prompts.append(protocol_prompt)
+        st = await self.get_status()
+        return {
+            "ok": True,
+            "elapsed_s": 0.12,
+            "steps": ["focused_gemini", "new_chat", "switched_task_mode", "selected_recent_folder"],
+            "mounted_folder": folder_path,
+            "mounted_ok": True,
+            "status": st,
+            "error": "",
+        }
+
 
 class TestBridgeStudioAPI(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
@@ -116,7 +136,7 @@ class TestBridgeStudioAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.status, 200)
         data = await resp.json()
         self.assertTrue(data["ok"])
-        self.assertEqual(data["version"], "1.1.0")
+        self.assertEqual(data["version"], "1.2.0")
         self.assertIn("root_dir", data)
         self.assertTrue(data["services"]["watcher"])
         self.assertTrue(data["services"]["executor"])
@@ -247,6 +267,16 @@ class TestBridgeStudioAPI(unittest.IsolatedAsyncioTestCase):
         init_data = await init_resp.json()
         self.assertTrue(init_data["ok"])
         self.assertTrue(any("inbox" in p for p in self.mock_uia.sent_prompts))
+
+        ws_resp = await self.client.post(
+            "/api/gemini/prepare-workspace",
+            json={"folder": str(self.tmp_root), "new_chat": True, "inject_protocol": True},
+        )
+        self.assertEqual(ws_resp.status, 200)
+        ws_data = await ws_resp.json()
+        self.assertTrue(ws_data["ok"])
+        self.assertTrue(ws_data["mounted_ok"])
+        self.assertIn("switched_task_mode", ws_data["steps"])
 
     async def test_05_agy_integration_idempotent_and_api(self) -> None:
         # 1. REST status endpoint should always return well-formed JSON

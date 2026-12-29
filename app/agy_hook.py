@@ -67,9 +67,9 @@ def main() -> int:
             f"[Gemini Bridge Studio 在线] 本地协作中枢运行于 {url}（后台服务: {svc_str}；"
             f"已完成 {cnt.get('done', 0)}，拦截 {blocked}）{blocked_hint}。"
             "默认主动分工规则：凡预计新建/重写 ≥3 个文件或 ≥200 行代码、或属于独立前端/动画组件/长文档/深度调研任务时，"
-            f"优先主动先查 `GET {url}/api/gemini/status`（确认在线、空闲且 `connected_folders` 含目标目录），"
-            f"再通过 `POST {url}/api/gemini/send` 派给桌面 Gemini 并行完成（无需等用户提醒）；"
-            "单文件小改、修小 Bug 或桌面端正忙时直接本地完成。"
+            f"优先主动先查 `GET {url}/api/gemini/status`（未启动调 `/api/gemini/open`，未挂目录调 `POST {url}/api/gemini/prepare-workspace` 自动切任务模式并挂目录），"
+            f"再通过 `POST {url}/api/gemini/send` 派给桌面 Gemini 并行完成（就算无需挂目录也可生成完整代码后回读落盘，勿因未挂目录直接退回本地自写）；"
+            "仅在单文件小改、修小 Bug 或桌面端正在生成中时直接本地完成。"
         )
     else:
         launcher = ROOT_DIR / "launch_studio.pyw"

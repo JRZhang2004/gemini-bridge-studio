@@ -75,6 +75,7 @@ python install_agy_integration.py --uninstall  # 一键移除（保留你原有�
 | `GET /api/health` | 运行状态、队列统计与工作目录 |
 | `GET /api/gemini/status[?force=1]` | 探测桌面 Gemini 在线状态、模型与挂载目录 |
 | `POST /api/gemini/open` | 启动或前置桌面 Gemini 窗口 |
+| `POST /api/gemini/prepare-workspace` | 一键新建会话 + 切任务模式 + 自动挂载目录（可选顺手注入协议） |
 | `POST /api/gemini/init-protocol` | 向当前桌面 Gemini 对话注入本地队列协议 |
 | `POST /api/gemini/send` | 发送提示词（`{prompt, wait, timeout_s}`） |
 | `POST /api/gemini/read` | 读取最新一条 Markdown 回复 |

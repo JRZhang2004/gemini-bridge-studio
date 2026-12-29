@@ -540,6 +540,26 @@ function bindEvents() {
     }
   });
 
+  $("#btn-prepare-ws")?.addEventListener("click", async () => {
+    const btn = $("#btn-prepare-ws");
+    btn.disabled = true;
+    const orig = btn.textContent;
+    btn.textContent = "挂载中…";
+    try {
+      const d = await api("/api/gemini/prepare-workspace", {
+        method: "POST",
+        body: JSON.stringify({ new_chat: true, inject_protocol: false }),
+      });
+      if (d.status) renderGeminiStatus(d.status);
+      toast(d.ok ? "已切任务模式并挂载工作目录" : (d.error || "挂载失败"), !d.ok);
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
+
   $("#btn-init-protocol")?.addEventListener("click", async () => {
     const btn = $("#btn-init-protocol");
     btn.disabled = true;
