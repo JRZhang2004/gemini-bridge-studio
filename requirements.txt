@@ -1,0 +1,4 @@
+aiohttp>=3.9.0
+uiautomation>=2.0.18
+pyperclip>=1.8.2
+Pillow>=10.0.0

@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Runtime queue & SQLite state
+inbox/
+queue/
+outbox/
+done/
+failed/
+blocked/
+state/
+
+# Local scratch & personal notes
+*.tmp
+*.log
+qa_*.png
+video_script.md
+deep_video_script.md
+BUILD_PLAN_V1.md
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

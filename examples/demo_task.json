@@ -1,0 +1,9 @@
+{
+  "id": "demo_env_check",
+  "title": "本机环境快速体检（零 API 消耗）",
+  "stop_on_error": false,
+  "commands": [
+    "python --version",
+    "Get-ChildItem -File | Select-Object Name, Length"
+  ]
+}

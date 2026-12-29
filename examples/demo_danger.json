@@ -1,0 +1,7 @@
+{
+  "id": "demo_danger_blocked",
+  "title": "安全拦截演示（高危命令会被 watcher 拦下）",
+  "commands": [
+    "rm -rf /"
+  ]
+}
